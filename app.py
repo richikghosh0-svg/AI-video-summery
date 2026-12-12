@@ -187,7 +187,15 @@ with left:
             except SystemExit as e:  # summarizer.py exits with a message on errors
                 st.error(str(e))
             except Exception as e:  # anything unexpected: show a short message, not a traceback
-                st.error(f"Something went wrong: {type(e).__name__}: {e}")
+                name = type(e).__name__
+                if name in ("DownloadError", "ExtractorError", "RequestBlocked", "IpBlocked"):
+                    st.error(
+                        "YouTube refused this request. It often blocks cloud servers, and some "
+                        "videos are private or restricted. Please upload the audio/video file "
+                        "instead, or run the app on your own PC."
+                    )
+                else:
+                    st.error(f"Something went wrong: {name}: {e}")
 
 # ---------- right: results ----------
 with right:

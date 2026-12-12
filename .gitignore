@@ -1,0 +1,14 @@
+venv312/
+__pycache__/
+*.pyc
+.env
+.streamlit/secrets.toml
+*.mp3
+*.mp4
+*.wav
+*.m4a
+*.mkv
+*.webm
+summary*.md
+notes.md
+actions.md

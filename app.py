@@ -1,3 +1,4 @@
+import os
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -79,6 +80,10 @@ WHISPER = {
     "Medium (accurate)": "medium",
     "Large-v3 (best, slow)": "large-v3",
 }
+# On Streamlit Community Cloud (or if HOSTED_MODE=1) use lighter settings
+HOSTED = os.getenv("HOSTED_MODE") == "1" or Path("/mount/src").exists()
+if HOSTED:
+    WHISPER = {k: v for k, v in WHISPER.items() if v in ("base", "small")}
 LANGS = ["English", "Hindi", "Bengali", "Tamil", "Telugu", "Marathi", "Spanish", "French", "German"]
 
 if "history" not in st.session_state:
@@ -104,6 +109,11 @@ with left:
                 placeholder="Paste YouTube URL (e.g., https://www.youtube.com/watch?v=...)",
                 label_visibility="collapsed",
             )
+            if HOSTED:
+                st.caption(
+                    "Heads up: YouTube often blocks cloud servers, so links may fail here. "
+                    "Uploading the file always works."
+                )
         else:
             upload = st.file_uploader(
                 "Upload a video or audio file",
@@ -176,6 +186,8 @@ with left:
                         st.session_state.current = entry
             except SystemExit as e:  # summarizer.py exits with a message on errors
                 st.error(str(e))
+            except Exception as e:  # anything unexpected: show a short message, not a traceback
+                st.error(f"Something went wrong: {type(e).__name__}: {e}")
 
 # ---------- right: results ----------
 with right:

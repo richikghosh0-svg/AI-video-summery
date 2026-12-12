@@ -35,7 +35,14 @@ def ts(seconds: float) -> str:
 def youtube_captions(video_id: str):
     from youtube_transcript_api import YouTubeTranscriptApi
 
-    fetched = YouTubeTranscriptApi().fetch(video_id, languages=CAPTION_LANGS)
+    proxy = os.getenv("YT_PROXY")  # optional, e.g. http://user:pass@host:port
+    if proxy:
+        from youtube_transcript_api.proxies import GenericProxyConfig
+
+        api = YouTubeTranscriptApi(proxy_config=GenericProxyConfig(http_url=proxy, https_url=proxy))
+    else:
+        api = YouTubeTranscriptApi()
+    fetched = api.fetch(video_id, languages=CAPTION_LANGS)
     return [(snip.start, snip.text.replace("\n", " ")) for snip in fetched]
 
 
@@ -56,6 +63,8 @@ def download_audio(url: str, out_dir: Path) -> Path:
         "outtmpl": str(out_dir / "audio.%(ext)s"),
         "quiet": True,
     }
+    if os.getenv("YT_PROXY"):
+        opts["proxy"] = os.getenv("YT_PROXY")
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
         return Path(ydl.prepare_filename(info))
@@ -68,8 +77,16 @@ def get_transcript(source: str, model_size: str):
             return youtube_captions(match.group(1))
         except Exception as e:  # no captions, disabled, blocked, etc.
             print(f"No captions ({type(e).__name__}); falling back to audio.", file=sys.stderr)
-            with tempfile.TemporaryDirectory() as tmp:
-                return transcribe_file(download_audio(source, Path(tmp)), model_size)
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    return transcribe_file(download_audio(source, Path(tmp)), model_size)
+            except Exception as e2:
+                sys.exit(
+                    "Could not get this YouTube video "
+                    f"({type(e2).__name__}). YouTube often blocks requests from cloud servers, "
+                    "and some videos are private or restricted. Try uploading the audio/video "
+                    "file instead, or run the app on your own PC."
+                )
     path = Path(source)
     if not path.is_file():
         sys.exit(f"Not a YouTube link or existing file: {source}")

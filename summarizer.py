@@ -93,26 +93,80 @@ def download_audio(url: str, out_dir: Path) -> Path:
                 pass
 
 
+TS_LINE = re.compile(r"^\s*\[?(\d{1,2}):(\d{2})(?::(\d{2}))?\]?\s*[-:]?\s*(.+)$")
+
+
+def parse_timestamped(text: str):
+    """Turn lines like '[01:23] some words' into [(seconds, text), ...]."""
+    segments = []
+    for line in text.splitlines():
+        m = TS_LINE.match(line)
+        if not m:
+            continue
+        a, b, c, words = m.groups()
+        secs = int(a) * 3600 + int(b) * 60 + int(c) if c else int(a) * 60 + int(b)
+        segments.append((float(secs), words.strip()))
+    if not segments and text.strip():  # model ignored the format
+        segments = [(0.0, para.strip()) for para in text.split("\n\n") if para.strip()]
+    return segments
+
+
+def gemini_youtube_transcript(url: str):
+    """Let Google's servers read the (public) YouTube video, so YouTube never
+    sees our cloud server's IP. Returns [(seconds, text), ...]."""
+    from google import genai
+    from google.genai import types
+
+    print("Asking Gemini to read the YouTube video directly...", file=sys.stderr)
+    client = genai.Client()
+    prompt = (
+        "Transcribe the spoken content of this video as accurately as possible. "
+        "Output one line per segment of roughly 10-30 seconds in exactly this format:\n"
+        "[mm:ss] spoken text\n"
+        "Use [h:mm:ss] after the first hour. No introduction, no commentary, no headings."
+    )
+    resp = client.models.generate_content(
+        model=GEMINI_MODEL,
+        contents=types.Content(parts=[
+            types.Part(file_data=types.FileData(file_uri=url)),
+            types.Part(text=prompt),
+        ]),
+    )
+    return parse_timestamped(resp.text or "")
+
+
 def get_transcript(source: str, model_size: str):
     match = YT_ID.search(source)
     if match:
+        # 1) captions (fastest)
         try:
             return youtube_captions(match.group(1))
         except Exception as e:  # no captions, disabled, blocked, etc.
-            print(f"No captions ({type(e).__name__}); falling back to audio.", file=sys.stderr)
+            print(f"No captions ({type(e).__name__}).", file=sys.stderr)
+
+        # 2) Gemini reads the public video itself (works on cloud hosts)
+        if os.getenv("GEMINI_API_KEY"):
             try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    return transcribe_file(download_audio(source, Path(tmp)), model_size)
-            except Exception as e2:
-                hint = "" if os.getenv("YT_COOKIES") or os.getenv("YT_PROXY") else (
-                    " (Tip for the app owner: set YT_COOKIES or YT_PROXY in the app secrets.)"
-                )
-                sys.exit(
-                    "Could not get this YouTube video "
-                    f"({type(e2).__name__}). YouTube often blocks requests from cloud servers, "
-                    "and some videos are private or restricted. Try uploading the audio/video "
-                    f"file instead, or run the app on your own PC.{hint}"
-                )
+                segments = gemini_youtube_transcript(source)
+                if segments:
+                    return segments
+            except Exception as e:
+                print(f"Gemini could not read the video ({type(e).__name__}).", file=sys.stderr)
+
+        # 3) download audio with yt-dlp (cookies/proxy if configured) + Whisper
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                return transcribe_file(download_audio(source, Path(tmp)), model_size)
+        except Exception as e2:
+            hint = "" if os.getenv("YT_COOKIES") or os.getenv("YT_PROXY") else (
+                " (Tip for the app owner: set YT_COOKIES or YT_PROXY in the app secrets.)"
+            )
+            sys.exit(
+                "Could not get this YouTube video "
+                f"({type(e2).__name__}). The video may be private, age-restricted or blocked, "
+                "or the daily free Gemini limit may be used up. Try uploading the "
+                f"audio/video file instead, or run the app on your own PC.{hint}"
+            )
     path = Path(source)
     if not path.is_file():
         sys.exit(f"Not a YouTube link or existing file: {source}")

@@ -55,6 +55,17 @@ def transcribe_file(path: Path, model_size: str = "base"):
     return [(seg.start, seg.text.strip()) for seg in segments]
 
 
+def _cookie_file():
+    """Write YT_COOKIES (Netscape cookies.txt content) to a temp file, if set."""
+    cookies = os.getenv("YT_COOKIES")
+    if not cookies:
+        return None
+    f = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
+    f.write(cookies)
+    f.close()
+    return f.name
+
+
 def download_audio(url: str, out_dir: Path) -> Path:
     import yt_dlp
 
@@ -62,12 +73,24 @@ def download_audio(url: str, out_dir: Path) -> Path:
         "format": "bestaudio/best",
         "outtmpl": str(out_dir / "audio.%(ext)s"),
         "quiet": True,
+        "noplaylist": True,
+        "retries": 3,
     }
     if os.getenv("YT_PROXY"):
         opts["proxy"] = os.getenv("YT_PROXY")
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        return Path(ydl.prepare_filename(info))
+    cookie_path = _cookie_file()
+    if cookie_path:
+        opts["cookiefile"] = cookie_path
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            return Path(ydl.prepare_filename(info))
+    finally:
+        if cookie_path:
+            try:
+                os.remove(cookie_path)
+            except OSError:
+                pass
 
 
 def get_transcript(source: str, model_size: str):
@@ -81,11 +104,14 @@ def get_transcript(source: str, model_size: str):
                 with tempfile.TemporaryDirectory() as tmp:
                     return transcribe_file(download_audio(source, Path(tmp)), model_size)
             except Exception as e2:
+                hint = "" if os.getenv("YT_COOKIES") or os.getenv("YT_PROXY") else (
+                    " (Tip for the app owner: set YT_COOKIES or YT_PROXY in the app secrets.)"
+                )
                 sys.exit(
                     "Could not get this YouTube video "
                     f"({type(e2).__name__}). YouTube often blocks requests from cloud servers, "
                     "and some videos are private or restricted. Try uploading the audio/video "
-                    "file instead, or run the app on your own PC."
+                    f"file instead, or run the app on your own PC.{hint}"
                 )
     path = Path(source)
     if not path.is_file():
